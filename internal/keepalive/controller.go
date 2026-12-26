@@ -29,8 +29,11 @@ func (c *Controller) Update(observed float64) float64 {
 	// Large foreground spikes immediately release all supplemental load.
 	if observed >= c.YieldAt() {
 		c.Load = 0
-	} else if math.Abs(err) > c.Deadband() {
-		c.Load = math.Max(0, math.Min(c.Limit, c.Load+0.7*err))
+	} else if err < 0 || err > c.Deadband() {
+		// Any overshoot reduces load. Increase slowly so stolen time does not
+		// produce a large load/steal spike followed by a full reset.
+		change := math.Min(.02, .7*err)
+		c.Load = math.Max(0, math.Min(c.Limit, c.Load+change))
 	}
 	return c.Load
 }

@@ -28,7 +28,7 @@ func ParseConfig(get func(string) string) (Config, error) {
 		LogInterval: 30 * time.Second, Cycle: 100 * time.Millisecond,
 		StatPath: "/host/proc/stat", HeartbeatPath: "/run/keepalive/heartbeat",
 		DailyGoal: 3 * time.Hour, QualifyPercent: 8, TimeZone: "UTC",
-		StatePath: "/var/lib/keepalive/state.json", StateSaveInterval: 30 * time.Second}
+		StatePath: "/var/lib/keepalive/state-nonidle.json", StateSaveInterval: 30 * time.Second}
 	for _, entry := range []struct {
 		name string
 		dest *float64

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -65,10 +66,13 @@ func ParseStat(r io.Reader) (CPUStat, error) {
 
 type CPUUsage struct {
 	Busy, Idle, Iowait, Steal float64
+	NonIdle                   float64
 }
 
-// MeasureUsage reports fractions of all online host CPUs. Steal is diagnostic,
-// not executed work, and must never count toward the calibrated daily budget.
+const CPUMetric = "non_idle"
+
+// MeasureUsage reports fractions of all online host CPUs. NonIdle is 1-idle,
+// including steal and iowait; Busy separately reports executed CPU work.
 func MeasureUsage(before, after CPUStat) (CPUUsage, error) {
 	var usage CPUUsage
 	if before.Cores != after.Cores {
@@ -99,6 +103,8 @@ func MeasureUsage(before, after CPUStat) (CPUUsage, error) {
 	if total == 0 {
 		return usage, fmt.Errorf("cpu counters did not advance")
 	}
+	// Compute from raw deltas to avoid cancellation at qualification boundaries.
+	usage.NonIdle = math.Max(0, math.Min(1, (total-usage.Idle)/total))
 	usage.Busy /= total
 	usage.Idle /= total
 	usage.Iowait /= total
@@ -106,11 +112,11 @@ func MeasureUsage(before, after CPUStat) (CPUUsage, error) {
 	return usage, nil
 }
 
-// Utilization preserves the executed-work measurement used for daily credit.
+// Utilization is the non-idle measurement used for control and daily credit.
 func Utilization(before, after CPUStat) (float64, error) {
 	usage, err := MeasureUsage(before, after)
 	if err != nil {
 		return 0, err
 	}
-	return usage.Busy, err
+	return usage.NonIdle, nil
 }

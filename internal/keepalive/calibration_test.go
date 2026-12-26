@@ -203,13 +203,13 @@ func TestMeasureUsageComponentsAndHostNormalization(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		got, want float64
-	}{{"busy", u.Busy, .2}, {"idle", u.Idle, .5}, {"iowait", u.Iowait, .1}, {"steal", u.Steal, .2}, {"sum", u.Busy + u.Idle + u.Iowait + u.Steal, 1}} {
+	}{{"busy", u.Busy, .2}, {"non_idle", u.NonIdle, .5}, {"idle", u.Idle, .5}, {"iowait", u.Iowait, .1}, {"steal", u.Steal, .2}, {"sum", u.Busy + u.Idle + u.Iowait + u.Steal, 1}} {
 		if math.Abs(tc.got-tc.want) > 1e-12 {
 			t.Errorf("%s=%v want=%v", tc.name, tc.got, tc.want)
 		}
 	}
-	if busy, err := Utilization(before, after); err != nil || busy != u.Busy {
-		t.Fatalf("wrapper=%v err=%v busy=%v", busy, err, u.Busy)
+	if nonIdle, err := Utilization(before, after); err != nil || nonIdle != u.NonIdle {
+		t.Fatalf("wrapper=%v err=%v non_idle=%v", nonIdle, err, u.NonIdle)
 	}
 	// One fully busy core and one fully idle core mean 50% of the host, not 100%.
 	u, err = MeasureUsage(CPUStat{Cores: 2}, CPUStat{Cores: 2, Ticks: [8]uint64{100, 0, 0, 100}})
@@ -229,18 +229,18 @@ func TestMeasureUsageComponentsAndHostNormalization(t *testing.T) {
 	}
 }
 
-func TestStealIsDiagnosticNotQualifiedWork(t *testing.T) {
+func TestStealQualifiesNonIdleWhileBusyRemainsDiagnostic(t *testing.T) {
 	u, err := MeasureUsage(CPUStat{Cores: 2}, CPUStat{Cores: 2, Ticks: [8]uint64{0, 0, 0, 20, 0, 0, 0, 80}})
-	if err != nil || u.Busy != 0 || u.Steal != .8 {
+	if err != nil || u.Busy != 0 || u.Steal != .8 || u.NonIdle != .8 {
 		t.Fatalf("usage=%+v error=%v", u, err)
 	}
 	c := budgetConfig(t)
 	c.QualifyPercent = 8
 	b := newTestBudget(t, c)
 	now := budgetTime(t, "2026-12-01T12:00:00Z")
-	observeBudget(t, b, now, now.Add(5*time.Second), u.Busy, false, true)
-	if s := b.Summary(now.Add(5 * time.Second)); s.QualifiedSeconds != 0 || s.MonitoredSeconds != 5 {
-		t.Fatalf("steal earned qualified credit: %+v", s)
+	observeBudget(t, b, now, now.Add(5*time.Second), u.NonIdle, false, true)
+	if s := b.Summary(now.Add(5 * time.Second)); s.QualifiedSeconds != 5 || s.MonitoredSeconds != 5 || s.SupplementalSeconds != 0 {
+		t.Fatalf("non-idle steal did not earn qualified credit: %+v", s)
 	}
 }
 

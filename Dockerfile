@@ -14,13 +14,13 @@ FROM scratch
 COPY --from=build /out/keepalive /keepalive
 COPY --from=build --chown=65532:65532 /out/data /var/lib/keepalive
 USER 65532:65532
-# 本地全机百分比实验起点；CALIBRATION_MODE=false 恢复每日预算停载。
+# 本地全机 non_idle=100-idle% 实验起点；不是 OCI 指标。
 ENV TARGET_CPU_PERCENT=10 \
     DAILY_QUALIFIED_DURATION=3h \
     QUALIFY_CPU_PERCENT=8 \
     CALIBRATION_MODE=false \
     TIME_ZONE=UTC \
-    STATE_PATH=/var/lib/keepalive/state.json \
+    STATE_PATH=/var/lib/keepalive/state-nonidle.json \
     STATE_SAVE_INTERVAL=30s \
     CHECK_INTERVAL=5s \
     LOG_INTERVAL=30s \

@@ -3,14 +3,14 @@ services:
     image: ${KEEPALIVE_IMAGE:-ghcr.io/ghostlou1043/oracle-keep-free:latest}
     restart: unless-stopped
     environment:
-      # 本地全机百分比实验起点，不等同于 OCI 指标。
+      # 本地全机 non_idle=100-idle% 实验起点，不等同于 OCI 指标。
       TARGET_CPU_PERCENT: ${TARGET_CPU_PERCENT:-10}
       DAILY_QUALIFIED_DURATION: ${DAILY_QUALIFIED_DURATION:-3h}
       QUALIFY_CPU_PERCENT: ${QUALIFY_CPU_PERCENT:-8}
       # true 仅临时校准；false 恢复每日预算完成后停载。
       CALIBRATION_MODE: ${CALIBRATION_MODE:-false}
       TIME_ZONE: ${TIME_ZONE:-UTC}
-      STATE_PATH: ${STATE_PATH:-/var/lib/keepalive/state.json}
+      STATE_PATH: ${STATE_PATH:-/var/lib/keepalive/state-nonidle.json}
       STATE_SAVE_INTERVAL: ${STATE_SAVE_INTERVAL:-30s}
       CHECK_INTERVAL: ${CHECK_INTERVAL:-5s}
       LOG_INTERVAL: ${LOG_INTERVAL:-30s}

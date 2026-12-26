@@ -234,14 +234,17 @@ func TestBudgetDayTransitionPersistsWithoutSamples(t *testing.T) {
 
 func TestBudgetCorruptStateFailsClosed(t *testing.T) {
 	c := budgetConfig(t)
-	base := budgetState{Version: 1, TimeZone: "UTC", QualifyPercent: 22,
+	base := budgetState{Version: budgetStateVersion, CPUMetric: CPUMetric, TimeZone: "UTC", QualifyPercent: 22,
 		LastSampleEnd: budgetTime(t, "2026-12-01T23:59:59Z"),
 		Days:          []BudgetDay{{Day: "2026-12-01", QualifiedSeconds: 5, MonitoredSeconds: 10, SupplementalSeconds: 3}}}
 	for _, tc := range []struct {
 		name   string
 		change func(*budgetState)
 	}{
-		{"version", func(s *budgetState) { s.Version = 2 }},
+		{"legacy-version", func(s *budgetState) { s.Version = 1 }},
+		{"future-version", func(s *budgetState) { s.Version = 3 }},
+		{"missing-metric", func(s *budgetState) { s.CPUMetric = "" }},
+		{"busy-metric", func(s *budgetState) { s.CPUMetric = "busy" }},
 		{"zone", func(s *budgetState) { s.TimeZone = "Asia/Taipei" }},
 		{"threshold", func(s *budgetState) { s.QualifyPercent = 20 }},
 		{"negative", func(s *budgetState) { s.Days[0].QualifiedSeconds = -1 }},
@@ -276,7 +279,7 @@ func TestBudgetCorruptStateFailsClosed(t *testing.T) {
 			}
 		})
 	}
-	for _, raw := range []string{"{", "{}", "null", strings.Repeat(" ", budgetStateLimit+1), `{"version":1,"time_zone":"UTC","qualify_percent":22,"days":[],"extra":true}`, `{"version":1,"time_zone":"UTC","qualify_percent":22,"days":[]} {}`, `{"version":1,"time_zone":"UTC","qualify_percent":22,"days":[{"day":"2026-12-01","monitored_seconds":1e999}]}`} {
+	for _, raw := range []string{"{", "{}", "null", strings.Repeat(" ", budgetStateLimit+1), `{"version":2,"cpu_metric":"non_idle","time_zone":"UTC","qualify_percent":22,"days":[],"extra":true}`, `{"version":2,"cpu_metric":"non_idle","time_zone":"UTC","qualify_percent":22,"days":[]} {}`, `{"version":2,"cpu_metric":"non_idle","time_zone":"UTC","qualify_percent":22,"days":[{"day":"2026-12-01","monitored_seconds":1e999}]}`} {
 		if err := os.WriteFile(c.StatePath, []byte(raw), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -317,7 +320,7 @@ func TestBudgetDSTStateBounds(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s := budgetState{Version: 1, TimeZone: c.TimeZone, QualifyPercent: c.QualifyPercent,
+		s := budgetState{Version: budgetStateVersion, CPUMetric: CPUMetric, TimeZone: c.TimeZone, QualifyPercent: c.QualifyPercent,
 			LastSampleEnd: day.AddDate(0, 0, 1), Days: []BudgetDay{{Day: tc.day, MonitoredSeconds: tc.seconds}}}
 		raw, err := json.Marshal(s)
 		if err != nil {
@@ -423,7 +426,7 @@ func TestBudgetClockDivergenceIsConservative(t *testing.T) {
 func TestBudgetFutureZeroDayFailsClosed(t *testing.T) {
 	c := budgetConfig(t)
 	now := budgetTime(t, "2026-12-01T12:00:00Z")
-	s := budgetState{Version: 1, TimeZone: c.TimeZone, QualifyPercent: c.QualifyPercent,
+	s := budgetState{Version: budgetStateVersion, CPUMetric: CPUMetric, TimeZone: c.TimeZone, QualifyPercent: c.QualifyPercent,
 		LastSampleEnd: now, Days: []BudgetDay{{Day: "2099-01-01"}}}
 	raw, err := json.Marshal(s)
 	if err != nil {
@@ -450,7 +453,7 @@ func TestBudgetFutureZeroDayFailsClosed(t *testing.T) {
 func TestBudgetCurrentDayCannotExceedHighWaterElapsed(t *testing.T) {
 	for _, seconds := range []float64{5, 5.000000001, 5.000002, 10800} {
 		c := budgetConfig(t)
-		s := budgetState{Version: 1, TimeZone: c.TimeZone, QualifyPercent: c.QualifyPercent,
+		s := budgetState{Version: budgetStateVersion, CPUMetric: CPUMetric, TimeZone: c.TimeZone, QualifyPercent: c.QualifyPercent,
 			LastSampleEnd: budgetTime(t, "2026-12-01T00:00:05Z"),
 			Days:          []BudgetDay{{Day: "2026-12-01", QualifiedSeconds: seconds, MonitoredSeconds: seconds}}}
 		raw, err := json.Marshal(s)

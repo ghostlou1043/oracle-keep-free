@@ -13,6 +13,7 @@ import (
 )
 
 const budgetStateLimit = 64 << 10
+const budgetStateVersion = 2
 
 // BudgetDay records measured time, never estimated time between process runs.
 type BudgetDay struct {
@@ -24,6 +25,7 @@ type BudgetDay struct {
 
 type budgetState struct {
 	Version        int         `json:"version"`
+	CPUMetric      string      `json:"cpu_metric"`
 	TimeZone       string      `json:"time_zone"`
 	QualifyPercent float64     `json:"qualify_percent"`
 	LastSampleEnd  time.Time   `json:"last_sample_end"`
@@ -33,6 +35,7 @@ type budgetState struct {
 // BudgetSummary is a snapshot suitable for CLI and JSON output.
 type BudgetSummary struct {
 	Day                 string      `json:"day"`
+	CPUMetric           string      `json:"cpu_metric"`
 	CalibrationMode     bool        `json:"calibration_mode"`
 	TimeZone            string      `json:"time_zone"`
 	QualifyPercent      float64     `json:"qualify_percent"`
@@ -68,7 +71,7 @@ func LoadBudget(c Config) (*Budget, error) {
 		return nil, fmt.Errorf("invalid budget time zone %q", c.TimeZone)
 	}
 	b := &Budget{config: c, loc: loc, state: budgetState{
-		Version: 1, TimeZone: c.TimeZone, QualifyPercent: c.QualifyPercent, Days: []BudgetDay{},
+		Version: budgetStateVersion, CPUMetric: CPUMetric, TimeZone: c.TimeZone, QualifyPercent: c.QualifyPercent, Days: []BudgetDay{},
 	}}
 	f, err := os.Open(c.StatePath)
 	if os.IsNotExist(err) {
@@ -107,8 +110,8 @@ func LoadBudget(c Config) (*Budget, error) {
 func finite(n float64) bool { return !math.IsNaN(n) && !math.IsInf(n, 0) }
 
 func (b *Budget) validate() error {
-	if b.state.Version != 1 || b.state.TimeZone != b.config.TimeZone || b.state.QualifyPercent != b.config.QualifyPercent || len(b.state.Days) > 8 || b.state.Days == nil {
-		return fmt.Errorf("incompatible budget state")
+	if b.state.Version != budgetStateVersion || b.state.CPUMetric != CPUMetric || b.state.TimeZone != b.config.TimeZone || b.state.QualifyPercent != b.config.QualifyPercent || len(b.state.Days) > 8 || b.state.Days == nil {
+		return fmt.Errorf("incompatible budget state (expected version %d and cpu_metric %s); preserve the old state and use a new STATE_PATH", budgetStateVersion, CPUMetric)
 	}
 	if b.state.LastSampleEnd.IsZero() && len(b.state.Days) > 1 {
 		return fmt.Errorf("budget history without sample high water mark")
@@ -290,6 +293,7 @@ func (b *Budget) Summary(now time.Time) BudgetSummary {
 		b.prune(now)
 	}
 	s := BudgetSummary{Day: b.day(now), TimeZone: b.config.TimeZone,
+		CPUMetric:       CPUMetric,
 		CalibrationMode: b.config.CalibrationMode,
 		QualifyPercent:  b.config.QualifyPercent, DailyGoalSeconds: b.config.DailyGoal.Seconds(),
 		ClockBehind: behind, LastSampleEnd: b.state.LastSampleEnd,

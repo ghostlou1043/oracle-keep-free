@@ -85,6 +85,7 @@ func Run(ctx context.Context, c Config, logger *slog.Logger) (runErr error) {
 	logger.Info("started", "host_cpus", before.Cores, "workers", count, "target_percent", c.Target,
 		"max_load_percent", controller.Limit*100, "check_interval", c.CheckInterval.String(), "cpu_stat_path", c.StatPath,
 		"daily_goal", c.DailyGoal.String(), "qualify_percent", c.QualifyPercent, "time_zone", c.TimeZone,
+		"cpu_metric", CPUMetric,
 		"calibration_mode", c.CalibrationMode, "yield_percent", math.Round(controller.YieldAt()*10000)/100,
 		"budget", lastSummary)
 	logger.Warn("local CPU measurement is not OCI CpuUtilization; reclamation prevention is not guaranteed")
@@ -125,7 +126,7 @@ func Run(ctx context.Context, c Config, logger *slog.Logger) (runErr error) {
 				return fmt.Errorf("online CPU count changed; restart to resize workers")
 			}
 			metrics, sampleErr := MeasureUsage(before, after)
-			usage := metrics.Busy
+			usage := metrics.NonIdle
 			before = after
 			windowStart := baselineAt
 			baselineAt = now
@@ -146,6 +147,7 @@ func Run(ctx context.Context, c Config, logger *slog.Logger) (runErr error) {
 			}
 			summary := budget.Summary(now)
 			needsLoad := accepted && !summary.ClockBehind && (c.CalibrationMode || !summary.GoalMet)
+			previousLoad := controller.Load
 			load := controller.UpdateBudget(usage, c.QualifyPercent/100, needsLoad)
 			workers.SetDuty(load * float64(after.Cores) / float64(count))
 			mode := "yielding"
@@ -156,10 +158,12 @@ func Run(ctx context.Context, c Config, logger *slog.Logger) (runErr error) {
 				mode = "budget_complete"
 			case !accepted:
 				mode = "accounting_paused"
+			case load < previousLoad:
+				mode = "yielding"
 			case load > 0:
 				mode = "supplementing"
 			case usage >= c.QualifyPercent/100:
-				mode = "natural_load"
+				mode = "sufficient_load"
 			}
 			dayChanged := summary.Day != lastSummary.Day
 			goalReached := summary.GoalMet && (dayChanged || !lastSummary.GoalMet)
@@ -202,6 +206,8 @@ func Run(ctx context.Context, c Config, logger *slog.Logger) (runErr error) {
 			}
 			if now.Sub(lastLog) >= c.LogInterval {
 				logger.Info("CPU sample", "host_cpu_percent", math.Round(usage*10000)/100,
+					"cpu_metric", CPUMetric, "host_non_idle_percent", math.Round(usage*10000)/100,
+					"host_busy_percent", math.Round(metrics.Busy*10000)/100,
 					"host_steal_percent", math.Round(metrics.Steal*10000)/100,
 					"host_iowait_percent", math.Round(metrics.Iowait*10000)/100,
 					"host_idle_percent", math.Round(metrics.Idle*10000)/100,

@@ -15,7 +15,7 @@ import (
 
 func TestConfigDefaults(t *testing.T) {
 	c, err := ParseConfig(func(string) string { return "" })
-	if err != nil || c.Target != 10 || c.MaxLoad != 15 || c.YieldPercent != 0 || c.CalibrationMode || c.CheckInterval != 5*time.Second || c.Cycle != 100*time.Millisecond || c.DailyGoal != 3*time.Hour || c.QualifyPercent != 8 || c.TimeZone != "UTC" || c.StateSaveInterval != 30*time.Second {
+	if err != nil || c.Target != 10 || c.MaxLoad != 15 || c.YieldPercent != 0 || c.CalibrationMode || c.CheckInterval != 5*time.Second || c.Cycle != 100*time.Millisecond || c.DailyGoal != 3*time.Hour || c.QualifyPercent != 8 || c.TimeZone != "UTC" || c.StateSaveInterval != 30*time.Second || c.StatePath != "/var/lib/keepalive/state-nonidle.json" {
 		t.Fatalf("%+v %v", c, err)
 	}
 }
@@ -62,7 +62,7 @@ func TestParseStatAndUtilization(t *testing.T) {
 		t.Fatal(err)
 	}
 	usage, err := Utilization(before, after)
-	if err != nil || math.Abs(usage-0.2) > 1e-9 || after.Cores != 2 {
+	if err != nil || math.Abs(usage-0.4) > 1e-9 || after.Cores != 2 {
 		t.Fatalf("usage=%v err=%v stat=%+v", usage, err, after)
 	}
 }
@@ -131,8 +131,11 @@ func TestControllerCapAndDeadband(t *testing.T) {
 		t.Fatal(c.Load)
 	}
 	c.Load = .05
-	if c.Update(.252) != .05 {
-		t.Fatal("changed duty inside deadband")
+	if c.Update(.248) != .05 {
+		t.Fatal("increased duty below target inside deadband")
+	}
+	if got := c.Update(.252); math.Abs(got-.0486) > 1e-12 {
+		t.Fatalf("above-target sample must decrease duty inside deadband: %v", got)
 	}
 	for _, invalid := range []float64{math.NaN(), math.Inf(1), -.1, 1.1} {
 		c.Load = .1
