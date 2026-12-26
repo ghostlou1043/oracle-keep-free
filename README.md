@@ -34,6 +34,8 @@
 
 以下配置以 non_idle 为准，保留服务器的 `Asia/Shanghai` 日历日，并以每天累计 3h 为预算。默认文件仍保留 10/8/15 的安全实验起点；希望 25% 时必须显式改为以下完整变量：
 
+**环境变量必须使用完整名称。`TARGET`、`QUALIFY`、`YIELD` 只是此前交流中不严谨的缩写，不是受支持的变量名，也没有配置别名。** 正确名称分别为 `TARGET_CPU_PERCENT`、`QUALIFY_CPU_PERCENT`、`YIELD_CPU_PERCENT`；末尾的 `PERCENT` 必须完整拼写。
+
 ```dotenv
 TARGET_CPU_PERCENT=25
 QUALIFY_CPU_PERCENT=22
@@ -188,7 +190,7 @@ docker run -d --name oracle-keep-free --restart unless-stopped \
 
 上述预算与控制参数（包括 `MAX_WORKERS`）已在 Compose 中映射；统计与心跳路径固定于容器挂载路径。修改 `STATE_PATH` 时仍须位于 `/var/lib/keepalive` 持久卷内，或自行配置其它可写持久挂载。worker 不足时还会将额外负载上限收缩至 worker 数 / 宿主机逻辑 CPU 数。不要将 `--cpus=0.25` 当作全机 25%：Docker CPU quota 单位是一颗逻辑 CPU 的容量，而且容易限制控制器无法达到目标。
 
-`YIELD_CPU_PERCENT=0` 的自动阈值为 `min(100, target + max(2, min(10, target * 0.5)))`，公式增量单位是**百分点**：目标 10 → 阈值 15，目标 8 → 12，目标 25 → 35。用户的 25% 配置显式指定 `YIELD_CPU_PERCENT=30`，不采用自动 35%。它与 `MAX_LOAD_PERCENT` 不同：前者根据采样的全机 non_idle 决定立即清零，后者限制请求的额外负载；严格超过目标但未到立即退让阈值仍逐渐减载。steal/iowait 无单独阈值，但已计入 non_idle，因此足以推高该值并触发减载/清零。
+`YIELD_CPU_PERCENT=0` 的自动阈值为 `min(100, TARGET_CPU_PERCENT + max(2, min(10, TARGET_CPU_PERCENT * 0.5)))`，公式增量单位是**百分点**：`TARGET_CPU_PERCENT=10` → 阈值 15%，`TARGET_CPU_PERCENT=8` → 阈值 12%，`TARGET_CPU_PERCENT=25` → 阈值 35%。25% 目标的配置显式指定 `YIELD_CPU_PERCENT=30`，不采用自动 35%。它与 `MAX_LOAD_PERCENT` 不同：前者根据采样的全机 non_idle 决定立即清零，后者限制请求的额外负载；严格超过 `TARGET_CPU_PERCENT` 但未到立即退让阈值仍逐渐减载。steal/iowait 无单独阈值，但已计入 non_idle，因此足以推高该值并触发减载/清零。
 
 ## 每日状态与持久化
 
@@ -226,7 +228,7 @@ docker compose exec keepalive /keepalive status
 - `qualified_seconds` / `remaining_seconds`：当天已观测本地代理达标时长 / 距预算所差时长，不代表 OCI 已达标。
 - `monitored_seconds`：当天有效计时采样窗口的总时长。
 - `supplemental_seconds`：当天请求非零补充负载的窗口时长，不是进程实际消耗的 CPU 秒数。
-- `mode`：`supplementing` 正在补负载、`sufficient_load` 选定指标已达门槛且不启动补载（不一定是自然业务 busy）、`budget_complete` 当日预算完成、`yielding` 减载/退让（可能仍有非零补载；到 YIELD 才立即清零）、`accounting_paused` 时间窗口不可信、`clock_behind` 时钟落后于统计高水位。
+- `mode`：`supplementing` 正在补负载、`sufficient_load` 选定指标已达门槛且不启动补载（不一定是自然业务 busy）、`budget_complete` 当日预算完成、`yielding` 减载/退让（可能仍有非零补载；到 `YIELD_CPU_PERCENT` 指定或自动计算的阈值才立即清零）、`accounting_paused` 时间窗口不可信、`clock_behind` 时钟落后于统计高水位。
 
 进入新日时，若前一个观测日仍未完成预算，会记录 `previous daily goal not reached` 警告。它不会自动提高负载上限或追补未观测的停机时间。
 
