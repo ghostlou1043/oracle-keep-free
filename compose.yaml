@@ -1,0 +1,51 @@
+services:
+  keepalive:
+    image: ${KEEPALIVE_IMAGE:-ghcr.io/ghostlou1043/oracle-keep-free:latest}
+    restart: unless-stopped
+    environment:
+      TARGET_CPU_PERCENT: ${TARGET_CPU_PERCENT:-25}
+      DAILY_QUALIFIED_DURATION: ${DAILY_QUALIFIED_DURATION:-3h}
+      QUALIFY_CPU_PERCENT: ${QUALIFY_CPU_PERCENT:-22}
+      TIME_ZONE: ${TIME_ZONE:-UTC}
+      STATE_PATH: ${STATE_PATH:-/var/lib/keepalive/state.json}
+      STATE_SAVE_INTERVAL: ${STATE_SAVE_INTERVAL:-30s}
+      CHECK_INTERVAL: ${CHECK_INTERVAL:-5s}
+      LOG_INTERVAL: ${LOG_INTERVAL:-30s}
+      MAX_LOAD_PERCENT: ${MAX_LOAD_PERCENT:-50}
+      DUTY_CYCLE: ${DUTY_CYCLE:-100ms}
+      MAX_WORKERS: ${MAX_WORKERS:-0}
+      CPU_STAT_PATH: /host/proc/stat
+      HEARTBEAT_PATH: /run/keepalive/heartbeat
+    volumes:
+      - keepalive-data:/var/lib/keepalive
+      - type: bind
+        source: /proc/stat
+        target: /host/proc/stat
+        read_only: true
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs:
+      - /run/keepalive:rw,noexec,nosuid,size=1m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    network_mode: none
+    pids_limit: 512
+    mem_limit: 128m
+    cpu_shares: 128
+    healthcheck:
+      test: ["CMD", "/keepalive", "healthcheck"]
+      interval: 30s
+      start_period: 60s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  keepalive-data: {}
