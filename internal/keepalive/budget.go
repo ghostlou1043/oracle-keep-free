@@ -33,6 +33,7 @@ type budgetState struct {
 // BudgetSummary is a snapshot suitable for CLI and JSON output.
 type BudgetSummary struct {
 	Day                 string      `json:"day"`
+	CalibrationMode     bool        `json:"calibration_mode"`
 	TimeZone            string      `json:"time_zone"`
 	QualifyPercent      float64     `json:"qualify_percent"`
 	DailyGoalSeconds    float64     `json:"daily_goal_seconds"`
@@ -272,7 +273,7 @@ func (b *Budget) Observe(start, end time.Time, usage float64, supplemental bool)
 
 func (b *Budget) NeedsLoad(now time.Time) bool {
 	s := b.Summary(now)
-	return !s.ClockBehind && !s.GoalMet
+	return !s.ClockBehind && (b.config.CalibrationMode || !s.GoalMet)
 }
 
 func (b *Budget) Summary(now time.Time) BudgetSummary {
@@ -289,7 +290,8 @@ func (b *Budget) Summary(now time.Time) BudgetSummary {
 		b.prune(now)
 	}
 	s := BudgetSummary{Day: b.day(now), TimeZone: b.config.TimeZone,
-		QualifyPercent: b.config.QualifyPercent, DailyGoalSeconds: b.config.DailyGoal.Seconds(),
+		CalibrationMode: b.config.CalibrationMode,
+		QualifyPercent:  b.config.QualifyPercent, DailyGoalSeconds: b.config.DailyGoal.Seconds(),
 		ClockBehind: behind, LastSampleEnd: b.state.LastSampleEnd,
 		History: append([]BudgetDay{}, b.state.Days...)}
 	for _, d := range b.state.Days {

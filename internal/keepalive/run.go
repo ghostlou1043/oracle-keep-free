@@ -61,7 +61,7 @@ func Run(ctx context.Context, c Config, logger *slog.Logger) (runErr error) {
 		count = min(count, c.MaxWorkers)
 	}
 	runtime.GOMAXPROCS(min(before.Cores, count+1))
-	controller := Controller{Target: c.Target / 100, Limit: math.Min(c.MaxLoad/100, float64(count)/float64(before.Cores))}
+	controller := Controller{Target: c.Target / 100, Limit: math.Min(c.MaxLoad/100, float64(count)/float64(before.Cores)), YieldThreshold: c.YieldPercent / 100}
 	workerCtx, cancel := context.WithCancel(ctx)
 	var workers Workers
 	workers.Start(workerCtx, count, c.Cycle)
@@ -85,8 +85,12 @@ func Run(ctx context.Context, c Config, logger *slog.Logger) (runErr error) {
 	logger.Info("started", "host_cpus", before.Cores, "workers", count, "target_percent", c.Target,
 		"max_load_percent", controller.Limit*100, "check_interval", c.CheckInterval.String(), "cpu_stat_path", c.StatPath,
 		"daily_goal", c.DailyGoal.String(), "qualify_percent", c.QualifyPercent, "time_zone", c.TimeZone,
+		"calibration_mode", c.CalibrationMode, "yield_percent", math.Round(controller.YieldAt()*10000)/100,
 		"budget", lastSummary)
 	logger.Warn("local CPU measurement is not OCI CpuUtilization; reclamation prevention is not guaranteed")
+	if c.CalibrationMode {
+		logger.Warn("calibration mode bypasses the daily load stop; turn it off after measuring OCI manually")
+	}
 	ticker := time.NewTicker(c.CheckInterval)
 	defer ticker.Stop()
 	lastLog := time.Time{}
@@ -120,7 +124,8 @@ func Run(ctx context.Context, c Config, logger *slog.Logger) (runErr error) {
 			if after.Cores != before.Cores {
 				return fmt.Errorf("online CPU count changed; restart to resize workers")
 			}
-			usage, sampleErr := Utilization(before, after)
+			metrics, sampleErr := MeasureUsage(before, after)
+			usage := metrics.Busy
 			before = after
 			windowStart := baselineAt
 			baselineAt = now
@@ -140,14 +145,14 @@ func Run(ctx context.Context, c Config, logger *slog.Logger) (runErr error) {
 				return fmt.Errorf("account daily budget: %w", err)
 			}
 			summary := budget.Summary(now)
-			needsLoad := accepted && !summary.GoalMet && !summary.ClockBehind
+			needsLoad := accepted && !summary.ClockBehind && (c.CalibrationMode || !summary.GoalMet)
 			load := controller.UpdateBudget(usage, c.QualifyPercent/100, needsLoad)
 			workers.SetDuty(load * float64(after.Cores) / float64(count))
 			mode := "yielding"
 			switch {
 			case summary.ClockBehind:
 				mode = "clock_behind"
-			case summary.GoalMet:
+			case summary.GoalMet && !c.CalibrationMode:
 				mode = "budget_complete"
 			case !accepted:
 				mode = "accounting_paused"
@@ -177,7 +182,11 @@ func Run(ctx context.Context, c Config, logger *slog.Logger) (runErr error) {
 				}
 			}
 			if goalReached {
-				logger.Info("daily goal reached; supplemental load stopped", "budget", summary)
+				if c.CalibrationMode {
+					logger.Info("daily goal reached; calibration continues", "budget", summary)
+				} else {
+					logger.Info("daily goal reached; supplemental load stopped", "budget", summary)
+				}
 			}
 			if budget.Dirty() && (dayChanged || goalReached || now.Sub(lastSave) >= c.StateSaveInterval) {
 				if err := budget.Save(); err != nil {
@@ -193,8 +202,12 @@ func Run(ctx context.Context, c Config, logger *slog.Logger) (runErr error) {
 			}
 			if now.Sub(lastLog) >= c.LogInterval {
 				logger.Info("CPU sample", "host_cpu_percent", math.Round(usage*10000)/100,
+					"host_steal_percent", math.Round(metrics.Steal*10000)/100,
+					"host_iowait_percent", math.Round(metrics.Iowait*10000)/100,
+					"host_idle_percent", math.Round(metrics.Idle*10000)/100,
 					"target_percent", c.Target, "requested_extra_percent", math.Round(load*10000)/100,
-					"load_limited", load >= controller.Limit && needsLoad && usage < controller.Target-0.005,
+					"yield_percent", math.Round(controller.YieldAt()*10000)/100, "calibration_mode", c.CalibrationMode,
+					"load_limited", load >= controller.Limit && needsLoad && usage < controller.Target-controller.Deadband(),
 					"mode", mode, "day", summary.Day, "qualify_percent", c.QualifyPercent,
 					"qualified_seconds", summary.QualifiedSeconds, "remaining_seconds", summary.RemainingSeconds,
 					"monitored_seconds", summary.MonitoredSeconds, "supplemental_seconds", summary.SupplementalSeconds,

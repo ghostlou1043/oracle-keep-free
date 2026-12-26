@@ -6,7 +6,19 @@ import "math"
 // Replacing duty with target-observed each time would oscillate on an idle host.
 type Controller struct {
 	Target, Limit, Load float64
+	YieldThreshold      float64
 }
+
+// Scale the release threshold with a small calibrated target instead of always
+// waiting for a ten-percentage-point spike. Explicit values use host capacity.
+func (c *Controller) YieldAt() float64 {
+	if c.YieldThreshold > 0 {
+		return c.YieldThreshold
+	}
+	return math.Min(1, c.Target+math.Max(.02, math.Min(.10, c.Target*.5)))
+}
+
+func (c *Controller) Deadband() float64 { return math.Min(.005, c.Target*.05) }
 
 func (c *Controller) Update(observed float64) float64 {
 	if math.IsNaN(observed) || math.IsInf(observed, 0) || observed < 0 || observed > 1 {
@@ -15,9 +27,9 @@ func (c *Controller) Update(observed float64) float64 {
 	}
 	err := c.Target - observed
 	// Large foreground spikes immediately release all supplemental load.
-	if observed >= c.Target+0.10 {
+	if observed >= c.YieldAt() {
 		c.Load = 0
-	} else if math.Abs(err) > 0.005 {
+	} else if math.Abs(err) > c.Deadband() {
 		c.Load = math.Max(0, math.Min(c.Limit, c.Load+0.7*err))
 	}
 	return c.Load

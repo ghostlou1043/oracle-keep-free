@@ -17,15 +17,17 @@ type Config struct {
 	DailyGoal, StateSaveInterval      time.Duration
 	QualifyPercent                    float64
 	TimeZone, StatePath               string
+	YieldPercent                      float64
+	CalibrationMode                   bool
 }
 
 func LoadConfig() (Config, error) { return ParseConfig(os.Getenv) }
 
 func ParseConfig(get func(string) string) (Config, error) {
-	c := Config{Target: 25, MaxLoad: 50, CheckInterval: 5 * time.Second,
+	c := Config{Target: 10, MaxLoad: 15, CheckInterval: 5 * time.Second,
 		LogInterval: 30 * time.Second, Cycle: 100 * time.Millisecond,
 		StatPath: "/host/proc/stat", HeartbeatPath: "/run/keepalive/heartbeat",
-		DailyGoal: 3 * time.Hour, QualifyPercent: 22, TimeZone: "UTC",
+		DailyGoal: 3 * time.Hour, QualifyPercent: 8, TimeZone: "UTC",
 		StatePath: "/var/lib/keepalive/state.json", StateSaveInterval: 30 * time.Second}
 	for _, entry := range []struct {
 		name string
@@ -41,6 +43,20 @@ func ParseConfig(get func(string) string) (Config, error) {
 			}
 			*entry.dest = n
 		}
+	}
+	if raw := get("YIELD_CPU_PERCENT"); raw != "" {
+		n, err := strconv.ParseFloat(raw, 64)
+		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) || n < 0 || n > 100 {
+			return c, fmt.Errorf("YIELD_CPU_PERCENT must be a finite number in [0, 100]; 0 means automatic")
+		}
+		c.YieldPercent = n
+	}
+	if raw := get("CALIBRATION_MODE"); raw != "" {
+		v, err := strconv.ParseBool(raw)
+		if err != nil {
+			return c, fmt.Errorf("CALIBRATION_MODE must be a boolean: %w", err)
+		}
+		c.CalibrationMode = v
 	}
 	for _, entry := range []struct {
 		name     string
@@ -86,11 +102,11 @@ func ParseConfig(get func(string) string) (Config, error) {
 	if _, err := time.LoadLocation(c.TimeZone); err != nil {
 		return c, fmt.Errorf("TIME_ZONE must be a valid IANA timezone: %w", err)
 	}
-	if c.QualifyPercent <= 20 || c.QualifyPercent > 99 {
-		return c, fmt.Errorf("QUALIFY_CPU_PERCENT must be in (20, 99]")
+	if c.QualifyPercent >= c.Target {
+		return c, fmt.Errorf("QUALIFY_CPU_PERCENT must be below TARGET_CPU_PERCENT; both are local calibration values")
 	}
-	if c.Target < c.QualifyPercent+1 {
-		return c, fmt.Errorf("TARGET_CPU_PERCENT must be at least QUALIFY_CPU_PERCENT + 1")
+	if c.YieldPercent != 0 && c.YieldPercent <= c.Target {
+		return c, fmt.Errorf("YIELD_CPU_PERCENT must be 0 (automatic) or above TARGET_CPU_PERCENT")
 	}
 	if c.StateSaveInterval < c.CheckInterval {
 		return c, fmt.Errorf("STATE_SAVE_INTERVAL must be at least CHECK_INTERVAL")

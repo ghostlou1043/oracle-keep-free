@@ -63,28 +63,54 @@ func ParseStat(r io.Reader) (CPUStat, error) {
 	return s, nil
 }
 
-// Utilization returns a fraction of all online host logical CPUs, not one core.
-func Utilization(before, after CPUStat) (float64, error) {
+type CPUUsage struct {
+	Busy, Idle, Iowait, Steal float64
+}
+
+// MeasureUsage reports fractions of all online host CPUs. Steal is diagnostic,
+// not executed work, and must never count toward the calibrated daily budget.
+func MeasureUsage(before, after CPUStat) (CPUUsage, error) {
+	var usage CPUUsage
 	if before.Cores != after.Cores {
-		return 0, fmt.Errorf("online CPU count changed")
+		return usage, fmt.Errorf("online CPU count changed")
 	}
-	var total, busy float64
+	var total float64
 	for i, now := range after.Ticks {
 		if now < before.Ticks[i] {
 			// Linux documents that iowait can decrease even without a reboot.
 			if i == 4 {
 				continue
 			}
-			return 0, fmt.Errorf("cpu counter moved backwards")
+			return usage, fmt.Errorf("cpu counter moved backwards")
 		}
 		delta := float64(now - before.Ticks[i])
 		total += delta
-		if i != 3 && i != 4 && i != 7 {
-			busy += delta
+		switch i {
+		case 3:
+			usage.Idle += delta
+		case 4:
+			usage.Iowait += delta
+		case 7:
+			usage.Steal += delta
+		default:
+			usage.Busy += delta
 		}
 	}
 	if total == 0 {
-		return 0, fmt.Errorf("cpu counters did not advance")
+		return usage, fmt.Errorf("cpu counters did not advance")
 	}
-	return busy / total, nil
+	usage.Busy /= total
+	usage.Idle /= total
+	usage.Iowait /= total
+	usage.Steal /= total
+	return usage, nil
+}
+
+// Utilization preserves the executed-work measurement used for daily credit.
+func Utilization(before, after CPUStat) (float64, error) {
+	usage, err := MeasureUsage(before, after)
+	if err != nil {
+		return 0, err
+	}
+	return usage.Busy, err
 }

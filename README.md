@@ -1,6 +1,6 @@
 # Oracle Keep Free
 
-一个 Linux 宿主机 CPU 补充负载控制器，面向 Oracle Cloud Always Free AMD 实例，也支持 ARM64。默认**全天监测，每天累计实际达标 3 小时后停止补充负载**，不是只运行 3 小时或定时开机。使用 Go 标准库实现，Docker 非 root 运行，通过 GitHub Actions 自动测试、构建并发布 `linux/amd64` / `linux/arm64` 镜像至 GHCR。
+一个 Linux 宿主机 CPU 补充负载控制器，面向 Oracle Cloud Always Free AMD 实例，也支持 ARM64。默认**全天监测，每天累计本地代理达标 3 小时后停止补充负载**，不是固定负载、只运行 3 小时或定时开机。使用 Go 标准库实现，Docker 非 root 运行，通过 GitHub Actions 自动测试、构建并发布 `linux/amd64` / `linux/arm64` 镜像至 GHCR。
 
 > **不能保证实例不会被回收。** 这是有上限的负载实验工具，不是 Oracle 官方保活服务。请遵守 OCI 服务条款，优先运行有实际用途的服务，并备份数据。
 
@@ -8,16 +8,17 @@
 
 1. 只读挂载宿主机的 `/proc/stat`，读取两次 CPU 累计计数的差值，计算所有在线逻辑 CPU 的平均利用率。不是容器自身 CPU、`load average`，也不是单核百分比。
 2. 默认每 **5 秒**采样一次；可以配置为 `30s`。5 秒对突发业务负载的响应更及时，读取一个小文件的额外开销很低。
-3. 当天尚未达标时，按需逐步补充负载，默认稳态目标为 **25%**。有效采样窗口的宿主机平均 CPU **>=22%** 时，将该窗口实际时长计入当天达标时长；22% 为 OCI 20% 留出本地控制余量。自然业务负载同样计入，不要求由本工具产生。
+3. 当天尚未完成预算时，按需逐步补充负载，默认稳态目标为 **10%**。有效采样窗口的宿主机平均 CPU **>=8%** 时，将该窗口实际时长计入当天本地代理达标时长。10% / 8% / 最大补充 15% 都只是本地全机百分比的实验起点，不能当成 OCI 已超过 20%。自然业务负载同样计入，不要求由本工具产生。
 4. 当日累计达标时长达到 **3h** 后，补充负载立即归零，但全天继续采样、更新心跳和统计自然业务，达标时长因此可能超过 3h。按 `TIME_ZONE` 的午夜进入新日，从零重新按需补足；默认立即补充，不随机等待，不使用 cron，也不重启容器来划分日期。
-5. 未达标且自身补充负载为零时，宿主机已达到 22% 就不启动补充；已有补充负载时，超过目标 25% 逐步退让，达到目标 + 10 个百分点（默认 35%）立即归零。使用每个 worker 100ms 的“计算 + 休眠”占空周期，多个 worker 支持多核。默认最高只请求宿主机总容量的 50% 作为补充负载。
+5. 尚需补足预算且自身补充负载为零时，自然业务已达到本地门槛 8% 就不启动补充；已有补充负载时，超过目标 10% 逐步减载，达到立即退让阈值时清零。`YIELD_CPU_PERCENT=0` 自动计算阈值，默认目标 10% 对应 15%；非零可指定全机阈值，必须高于目标且不超过 100%。使用每个 worker 100ms 的“计算 + 休眠”占空周期，多个 worker 支持多核。默认最高只请求宿主机总容量的 15% 作为补充负载。
 6. 采样失败、计数异常时清零补充负载；连续 3 次无有效采样时退出，交给 Docker 重启。收到 SIGTERM / SIGINT 时停止所有 worker、保存状态后退出。CPU 在线数量变化时退出，由 Docker 重启重新初始化。
+7. `CALIBRATION_MODE=true` 仅用于临时校准：继续统计每日时长，但忽略每日 3h 预算完成后的停载，避免当日已 `budget_complete` 时无法试验。它不绕过时钟异常、采样失败、立即退让、最大负载或 worker 上限。找好参数后设回 `false`，恢复每天累计 3h 后停载。
 
 **3h 是实际达标预算，不是补充负载的运行时间上限。** 收敛过程、CPU 配额限制和对业务的退让可能使补充运行超过 3h；如果自然业务已完成预算则提前停止补充。预算未完成也不会无限加负载，仍受最大负载与 worker 上限约束。
 
 只累计有效相邻采样之间的实际时间，不按固定采样次数估算。采样失败、停机间隔、过长窗口（超过 `2 × CHECK_INTERVAL`）、时钟回拨或重叠窗口不计达标；跨午夜的窗口不计达标时长，但监测时长和补充负载时长按日期拆分统计。统计反映**本地采样窗口时长**，不代表每个瞬时秒的 CPU 都达标，更不等同于 OCI 的第 95 百分位。
 
-**25% 是稳态目标，不是精确下限或上限。** 默认控制死区为 ±0.5 个百分点，存在采样延迟、调度误差和收敛过程。控制器采用增量反馈，不会因将自身负载也采样进去而每次反复启动/停止；worker 占空比是负载请求，不是保证得到的 CPU 时间。突发负载、CPU quota/cpuset、其它进程竞争或虚拟机调度限制可能使目标无法达到。
+**10% 是本地稳态目标，不是精确下限或上限，也不是云端达标证明。** 控制死区为目标值的 5%，最多 ±0.5 个百分点；低目标时会同步缩小死区。存在采样延迟、调度误差和收敛过程。控制器采用增量反馈，不会因将自身负载也采样进去而每次反复启动/停止；worker 占空比是负载请求，不是保证得到的 CPU 时间。突发负载、CPU quota/cpuset、其它进程竞争或虚拟机调度限制可能使目标无法达到。
 
 CPU 忙碌时间包括 user/nice/system/irq/softirq，idle/iowait/steal 不计为本机计算；guest/guest_nice 已包含在 user/nice 中，不重复累加。这个本地口径**不等同于 OCI 的 `CpuUtilization` 指标**。
 
@@ -25,9 +26,30 @@ CPU 忙碌时间包括 user/nice/system/irq/softirq，idle/iowait/steal 不计�
 
 [Oracle 官方 Always Free 文档](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm)说明：在 **7 天**内，CPU 利用率的 **第 95 百分位低于 20%**、网络利用率低于 20%，且内存利用率低于 20%（内存条件仅适用于 A1）时，实例可能被判定闲置并回收。规则可能调整，应以官方文档与账户通知为准。
 
-默认目标 25%、达标门槛 22% 和每日 3h 都是本地实验参数，不是“达到这些数字就永不回收”的承诺。每日累计 3h 不能证明 OCI 的 7 天第 95 百分位已达标。无需也不会刻意制造网络流量或占满内存。
+默认目标 10%、本地代理门槛 8%、最大补充 15% 和每日 3h 都是实验参数，不是“达到这些数字就永不回收”的承诺。每日累计 3h 不能证明 OCI 的 7 天第 95 百分位已达标。无需也不会刻意制造网络流量或占满内存。真实业务负载若已满足云端条件，无需使用本工具。
 
 `VM.Standard.E2.1.Micro` 的基础配额仅 **1/8 OCPU**，具有额外 CPU 使用能力。虚拟机内逻辑 CPU 平均值与云端配额/突发调度口径不一定一致；长期补充负载可能受限制并影响真实业务响应。请在 OCI 控制台核对实际 `CpuUtilization`，至少观察完整的 7 天窗口，而不是只看项目日志。不要为了追求数值无限提升负载。
+
+### 不接 OCI API：临时实测校准
+
+本工具不访问 OCI API；用户到控制台手动核对对应时间窗口的 `CpuUtilization`。不能从旧的“本地 25% → 云端 65%”按线性比例折算新目标：基础配额、突发调度、业务与采样口径均可能变化。
+
+1. 临时试验起点如下（保留服务器当前 `TIME_ZONE=Asia/Shanghai`；不要因试验改时区）：
+
+   ```dotenv
+   TARGET_CPU_PERCENT=10
+   QUALIFY_CPU_PERCENT=8
+   MAX_LOAD_PERCENT=15
+   YIELD_CPU_PERCENT=0
+   CALIBRATION_MODE=true
+   TIME_ZONE=Asia/Shanghai
+   STATE_PATH=/var/lib/keepalive/calibration-t10-q8.json
+   ```
+
+2. 每组参数观察 **10–15 分钟且至少几轮 OCI 指标更新**，只对照本次试验的时间窗口，不使用旧历史数据。先分别实测本地 CPU 接近 `QUALIFY_CPU_PERCENT` 和接近 `TARGET_CPU_PERCENT` 时，对应云端 CPU 都 **>20%**；只测目标点不够，本地资格门槛可能更低。
+3. 云端太高可按目标 **10 → 8 → 6** 下调；云端低于 20% 可按 **10 → 11 → 12** 上调。每次只改 1–2 个百分点，小数也可用；每步都重新实测，兼顾真实业务响应，不无限加负载。`QUALIFY_CPU_PERCENT` 建议目标的 **80%–90%**，且必须严格小于目标；例如目标 8、门槛 6.5。
+4. 每次修改 `QUALIFY_CPU_PERCENT` 或 `TIME_ZONE`，必须换未使用过的新 `STATE_PATH`，如 `/var/lib/keepalive/calibration-t8-q6_5.json`；后续再次修改时用新的名称或后缀。保留原 `state.json`、全部旧试验文件和持久卷。仅修改目标、最大负载、退让阈值或校准模式，且门槛/时区不变时，不需要换路径。状态严格检查门槛与时区，不会自动 reset。
+5. 找好并验证参数后，将 `CALIBRATION_MODE=false`，重建容器恢复每日 3h 预算停载；门槛与时区不变可继续使用该试验状态路径，当天已经完成预算则会停止补充。后续仍需核对完整 7 天云端窗口；本地 `qualified` 与 `goal_met` 均不能证明 OCI 已达标，更不能保证不回收。
 
 ## 1. 在 GitHub 构建镜像
 
@@ -77,7 +99,30 @@ Docker 会自动选择 amd64 或 arm64，不需要在 Compose 中硬编码 `plat
 docker compose up -d --force-recreate
 ```
 
-更新镜像：`docker compose pull && docker compose up -d`。停止并移除服务：`docker compose down`，默认保留持久卷与每日历史。**不要随便使用 `docker compose down -v`：它会删除持久卷，丢失历史与当天已保存进度。**
+停止并移除服务：`docker compose down`，默认保留持久卷与每日历史。**不要使用 `docker compose down -v` 或删除卷来升级/校准：它会丢失历史与当天已保存进度。**
+
+### 已部署服务器升级（旧配置 25 / 22 / 50）
+
+镜像默认值**不会覆盖**服务器 `.env` 中显式设置的 `25/22/50`；必须同时更新仓库的 Compose 和服务器 `.env`。先等待本次提交的 **GitHub Actions 成功构建并发布镜像**，再拉取镜像；以下命令不表示镜像已经构建。命令需在服务器**实际已有的项目目录**执行，不要新建目录或更换卷名：
+
+```bash
+cd /你的实际项目目录/oracle-keep-free  # 替换为服务器现有目录
+sudo git pull --ff-only
+sudo nano .env  # 不用 .env.example 覆盖已有配置
+# 将旧 25/22/50 改为 TARGET=10、QUALIFY=8、MAX_LOAD=15 的对应变量。
+# 新增 YIELD_CPU_PERCENT=0；临时实测用 CALIBRATION_MODE=true，正常运行用 false。
+# 保留原 TIME_ZONE=Asia/Shanghai；QUALIFY 从 22 改为 8 必须用新的 STATE_PATH：
+# STATE_PATH=/var/lib/keepalive/calibration-t10-q8.json
+sudo docker compose config --quiet
+sudo docker compose pull
+sudo docker compose up -d --force-recreate
+sudo docker compose logs --tail=100 -f
+# 另开终端，在同一项目目录执行：
+sudo docker compose ps
+sudo docker compose exec keepalive /keepalive status
+```
+
+默认 `STATE_PATH` 仍是 `/var/lib/keepalive/state.json`，不是自动迁移路径；已有门槛 22 的该文件保留原样。升级/试验更改门槛必须显式选择新文件，继续使用原持久卷，不删除旧状态。若 `git pull --ff-only` 因本地修改失败，先检查并保留已有配置，不强制覆盖。找到参数后改回 `CALIBRATION_MODE=false` 并再次 `up -d --force-recreate`。
 
 ### 不用 Compose
 
@@ -91,8 +136,10 @@ docker run -d --name oracle-keep-free --restart unless-stopped \
   --mount type=bind,source=/proc/stat,target=/host/proc/stat,readonly \
   --mount type=volume,source=oracle-keep-free-data,target=/var/lib/keepalive \
   --tmpfs /run/keepalive:rw,noexec,nosuid,size=1m,mode=1777 \
-  -e TARGET_CPU_PERCENT=25 -e CHECK_INTERVAL=5s \
-  -e DAILY_QUALIFIED_DURATION=3h -e QUALIFY_CPU_PERCENT=22 \
+  -e TARGET_CPU_PERCENT=10 -e CHECK_INTERVAL=5s \
+  -e DAILY_QUALIFIED_DURATION=3h -e QUALIFY_CPU_PERCENT=8 \
+  -e MAX_LOAD_PERCENT=15 -e YIELD_CPU_PERCENT=0 \
+  -e CALIBRATION_MODE=false \
   -e TIME_ZONE=UTC -e STATE_SAVE_INTERVAL=30s \
   --log-opt max-size=10m --log-opt max-file=3 \
   ghcr.io/ghostlou1043/oracle-keep-free:latest
@@ -102,15 +149,17 @@ docker run -d --name oracle-keep-free --restart unless-stopped \
 
 | 环境变量 | 默认 | 说明 |
 | --- | --- | --- |
-| `TARGET_CPU_PERCENT` | `25` | 宿主机整体目标百分比，范围 `(0,100]`，且必须 `>= QUALIFY_CPU_PERCENT + 1` |
+| `TARGET_CPU_PERCENT` | `10` | 本地宿主机整体目标百分比，范围 `(0,100]`，必须 `> QUALIFY_CPU_PERCENT`；支持小数 |
 | `DAILY_QUALIFIED_DURATION` | `3h` | 每个本地日历日累计实际达标预算，范围 `1m`–`23h` |
-| `QUALIFY_CPU_PERCENT` | `22` | 采样窗口平均 CPU 达标门槛，范围 `(20,99]` |
+| `QUALIFY_CPU_PERCENT` | `8` | 本地采样窗口平均 CPU 代理门槛，范围 `(0,100]`，必须 `< TARGET_CPU_PERCENT`；支持小数，不代表云端达标 |
+| `CALIBRATION_MODE` | `false` | `true` 仅临时校准：忽略每日预算停载但仍统计，不绕过时钟/采样安全检查、退让与负载上限；正常运行须设回 `false` |
 | `TIME_ZONE` | `UTC` | IANA 日历时区，例如 `Asia/Shanghai`；Go 内嵌 tzdata，scratch 镜像不依赖系统时区文件，不使用 `TZ` |
 | `STATE_PATH` | `/var/lib/keepalive/state.json` | 持久化状态 JSON，必须位于可写持久目录 |
 | `STATE_SAVE_INTERVAL` | `30s` | 状态保存周期，必须 `>= CHECK_INTERVAL` 且 `<=1h` |
 | `CHECK_INTERVAL` | `5s` | 采样周期，范围 `1s`–`1m`；`30s` 也支持 |
 | `LOG_INTERVAL` | `30s` | 日志周期，范围 `1s`–`1h`；实际输出不快于采样周期 |
-| `MAX_LOAD_PERCENT` | `50` | 请求的额外宿主机 CPU 容量上限，范围 `(0,100]`，不是总 CPU 上限 |
+| `MAX_LOAD_PERCENT` | `15` | 请求的额外本地宿主机 CPU 容量上限，范围 `(0,100]`，支持小数，不是总 CPU 上限 |
+| `YIELD_CPU_PERCENT` | `0` | `0` 自动计算立即清零补负载的全机阈值；非零须 `> TARGET_CPU_PERCENT` 且 `<=100`，支持小数 |
 | `DUTY_CYCLE` | `100ms` | worker 占空周期，范围 `20ms`–`1s` |
 | `MAX_WORKERS` | `0` | `0` 表示自动（在线逻辑 CPU 数，最多 128）；也可指定 `1`–`128` |
 | `CPU_STAT_PATH` | `/host/proc/stat` | 容器内读取统计的路径 |
@@ -118,13 +167,15 @@ docker run -d --name oracle-keep-free --restart unless-stopped \
 
 上述预算与控制参数（包括 `MAX_WORKERS`）已在 Compose 中映射；统计与心跳路径固定于容器挂载路径。修改 `STATE_PATH` 时仍须位于 `/var/lib/keepalive` 持久卷内，或自行配置其它可写持久挂载。worker 不足时还会将额外负载上限收缩至 worker 数 / 宿主机逻辑 CPU 数。不要将 `--cpus=0.25` 当作全机 25%：Docker CPU quota 单位是一颗逻辑 CPU 的容量，而且容易限制控制器无法达到目标。
 
+`YIELD_CPU_PERCENT=0` 的自动阈值为 `min(100, target + max(2, min(10, target * 0.5)))`，公式增量单位是**百分点**：目标 10 → 阈值 15，目标 8 → 12，目标 25 → 35。它与 `MAX_LOAD_PERCENT` 不同：前者根据采样的全机 CPU 决定立即清零，后者限制请求的额外负载；超过目标但未到立即退让阈值仍逐渐减载。诊断中的 steal 不单独触发自动退让。
+
 ## 每日状态与持久化
 
 状态 JSON 保留最近 8 个日历日内实际采样的记录；未观测日不会伪造为达标。默认每 30 秒原子保存（同步临时文件、替换后在 Linux 同步父目录），当天目标完成、跨日以及正常退出时也立即保存。Compose 将 named volume `keepalive-data` 挂载到 `/var/lib/keepalive`；镜像预建 UID/GID `65532`、权限 `0750` 的目录，让初始持久卷可由非 root 进程写入。心跳仍放在 tmpfs，与预算持久化分开。
 
 突然断电或强制终止可能丢失尚未保存的进度。正常 I/O 条件下通常约为一个 `STATE_SAVE_INTERVAL`；保存由采样触发，采样周期和调度延迟可能延长这个窗口。重启后保守少计，不把停机时间补算为达标。磁盘错误等故障可能导致更多进度无法保存，应关注错误日志。
 
-状态损坏或保存的时区/达标门槛与当前配置不匹配时，控制器 **fail closed（不继续补充负载）**，不会自动清空历史重来。请先停止服务、备份状态文件，再人工检查维护；改 `TIME_ZONE` 或 `QUALIFY_CPU_PERCENT` 前也应备份并规划历史处理，不要用删除卷或状态文件当作自动修复方式。
+状态损坏或保存的时区/达标门槛与当前配置不匹配时，控制器 **fail closed（不继续补充负载）**，不会自动清空历史重来。请先停止服务、备份状态文件，再人工检查维护；每次改 `TIME_ZONE` 或 `QUALIFY_CPU_PERCENT` 必须指定新的 `STATE_PATH`，保留旧文件与持久卷，不用删除卷或状态文件当作自动修复方式。仅修改 `TARGET_CPU_PERCENT`、`MAX_LOAD_PERCENT`、`YIELD_CPU_PERCENT` 或 `CALIBRATION_MODE`，且门槛和时区不变时无需换路径。
 
 已有数据卷或自定义宿主目录不会自动修改所有者；若启动时报权限错误，请停止服务，由管理员核对该数据目录的所有者和写权限，确保 UID/GID `65532` 可写，而不是把容器改成特权或 root 运行。
 
@@ -135,20 +186,21 @@ docker compose exec keepalive /keepalive status
 # 不用 Compose 时：docker exec oracle-keep-free /keepalive status
 ```
 
-`status` 输出当天各项时长（seconds）、`goal_met`、`clock_behind`、`last_sample_end` 和 `history`。它读取磁盘，不向正在运行的控制器查询，因此可能有一个保存周期的延迟；`clock_behind` 用于提示当前时钟落后于已保存采样时间，时钟回拨不会信用重复窗口。请结合采样日志判断当前情况。
+`status` 输出包含 `calibration_mode`（`true` / `false`），以及当天各项时长（seconds）、`goal_met`、`clock_behind`、`last_sample_end` 和 `history`。`qualified` 相关字段仍是本地代理，不代表 cloud/OCI 已达标；校准模式下预算可已完成但仍补载。它读取磁盘，不向正在运行的控制器查询，因此可能有一个保存周期的延迟；`clock_behind` 用于提示当前时钟落后于已保存采样时间，时钟回拨不会信用重复窗口。请结合采样日志判断当前情况。
 
 ## 日志与健康检查
 
 日志是 JSON，例如（示意）：
 
 ```json
-{"level":"INFO","msg":"CPU sample","host_cpu_percent":24.8,"target_percent":25,"requested_extra_percent":20.1,"load_limited":false,"mode":"supplementing","day":"2026-12-26","qualify_percent":22,"qualified_seconds":7200,"remaining_seconds":3600,"monitored_seconds":8000,"supplemental_seconds":7500,"goal_met":false}
+{"level":"INFO","msg":"CPU sample","host_cpu_percent":9.8,"host_steal_percent":3.2,"host_iowait_percent":0.1,"host_idle_percent":86.9,"target_percent":10,"requested_extra_percent":7.1,"load_limited":false,"mode":"supplementing","day":"2026-12-26","qualify_percent":8,"qualified_seconds":7200,"remaining_seconds":3600,"monitored_seconds":8000,"supplemental_seconds":7500,"goal_met":false}
 ```
 
 - `host_cpu_percent`：刚结束的采样窗口内宿主机平均值。
+- `host_steal_percent` / `host_iowait_percent` / `host_idle_percent`：同一窗口的 steal、I/O 等待、空闲百分比，仅用于诊断，不计入本地 qualified CPU，也不单独基于 steal 自动退让；不要因 AMD 正常 steal 就停止所有负载。
 - `requested_extra_percent`：下一阶段请求的额外全机容量，不是已经实际消耗的 CPU。
 - `load_limited=true`：控制器已经请求上限，测量仍低于目标。检查配额、调度竞争或 worker 数，而不是无条件增加上限。
-- `qualified_seconds` / `remaining_seconds`：当天已观测达标时长 / 距预算所差时长。
+- `qualified_seconds` / `remaining_seconds`：当天已观测本地代理达标时长 / 距预算所差时长，不代表 OCI 已达标。
 - `monitored_seconds`：当天有效计时采样窗口的总时长。
 - `supplemental_seconds`：当天请求非零补充负载的窗口时长，不是进程实际消耗的 CPU 秒数。
 - `mode`：`supplementing` 正在补负载、`natural_load` 自然业务已达门槛、`budget_complete` 当日预算完成、`yielding` 退让、`accounting_paused` 时间窗口不可信、`clock_behind` 时钟落后于统计高水位。

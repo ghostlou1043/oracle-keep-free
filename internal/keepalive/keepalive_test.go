@@ -15,7 +15,7 @@ import (
 
 func TestConfigDefaults(t *testing.T) {
 	c, err := ParseConfig(func(string) string { return "" })
-	if err != nil || c.Target != 25 || c.CheckInterval != 5*time.Second || c.Cycle != 100*time.Millisecond || c.DailyGoal != 3*time.Hour || c.QualifyPercent != 22 || c.TimeZone != "UTC" || c.StateSaveInterval != 30*time.Second {
+	if err != nil || c.Target != 10 || c.MaxLoad != 15 || c.YieldPercent != 0 || c.CalibrationMode || c.CheckInterval != 5*time.Second || c.Cycle != 100*time.Millisecond || c.DailyGoal != 3*time.Hour || c.QualifyPercent != 8 || c.TimeZone != "UTC" || c.StateSaveInterval != 30*time.Second {
 		t.Fatalf("%+v %v", c, err)
 	}
 }
@@ -33,6 +33,7 @@ func TestInvalidConfig(t *testing.T) {
 		{"TARGET_CPU_PERCENT", "NaN"}, {"TARGET_CPU_PERCENT", "Inf"}, {"TARGET_CPU_PERCENT", "0"}, {"TARGET_CPU_PERCENT", "101"},
 		{"MAX_LOAD_PERCENT", "-1"}, {"MAX_LOAD_PERCENT", "bad"}, {"CHECK_INTERVAL", "30"}, {"CHECK_INTERVAL", "500ms"}, {"CHECK_INTERVAL", "2m"},
 		{"LOG_INTERVAL", "0s"}, {"DUTY_CYCLE", "1ms"}, {"DUTY_CYCLE", "2s"}, {"MAX_WORKERS", "-1"}, {"MAX_WORKERS", "129"}, {"MAX_WORKERS", "1.5"},
+		// These finite qualification values are invalid because they exceed the default target (10), not because of a legacy minimum.
 		{"QUALIFY_CPU_PERCENT", "20"}, {"QUALIFY_CPU_PERCENT", "100"}, {"QUALIFY_CPU_PERCENT", "NaN"}, {"QUALIFY_CPU_PERCENT", "25"},
 		{"DAILY_QUALIFIED_DURATION", "30s"}, {"DAILY_QUALIFIED_DURATION", "24h"}, {"DAILY_QUALIFIED_DURATION", "bad"},
 		{"STATE_SAVE_INTERVAL", "1s"}, {"STATE_SAVE_INTERVAL", "2h"}, {"TIME_ZONE", "Not/AZone"}, {"CHECK_INTERVAL", "1m"},

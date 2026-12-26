@@ -14,15 +14,18 @@ FROM scratch
 COPY --from=build /out/keepalive /keepalive
 COPY --from=build --chown=65532:65532 /out/data /var/lib/keepalive
 USER 65532:65532
-ENV TARGET_CPU_PERCENT=25 \
+# 本地全机百分比实验起点；CALIBRATION_MODE=false 恢复每日预算停载。
+ENV TARGET_CPU_PERCENT=10 \
     DAILY_QUALIFIED_DURATION=3h \
-    QUALIFY_CPU_PERCENT=22 \
+    QUALIFY_CPU_PERCENT=8 \
+    CALIBRATION_MODE=false \
     TIME_ZONE=UTC \
     STATE_PATH=/var/lib/keepalive/state.json \
     STATE_SAVE_INTERVAL=30s \
     CHECK_INTERVAL=5s \
     LOG_INTERVAL=30s \
-    MAX_LOAD_PERCENT=50 \
+    MAX_LOAD_PERCENT=15 \
+    YIELD_CPU_PERCENT=0 \
     DUTY_CYCLE=100ms \
     MAX_WORKERS=0 \
     CPU_STAT_PATH=/host/proc/stat \

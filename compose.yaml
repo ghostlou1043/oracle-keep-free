@@ -3,15 +3,20 @@ services:
     image: ${KEEPALIVE_IMAGE:-ghcr.io/ghostlou1043/oracle-keep-free:latest}
     restart: unless-stopped
     environment:
-      TARGET_CPU_PERCENT: ${TARGET_CPU_PERCENT:-25}
+      # 本地全机百分比实验起点，不等同于 OCI 指标。
+      TARGET_CPU_PERCENT: ${TARGET_CPU_PERCENT:-10}
       DAILY_QUALIFIED_DURATION: ${DAILY_QUALIFIED_DURATION:-3h}
-      QUALIFY_CPU_PERCENT: ${QUALIFY_CPU_PERCENT:-22}
+      QUALIFY_CPU_PERCENT: ${QUALIFY_CPU_PERCENT:-8}
+      # true 仅临时校准；false 恢复每日预算完成后停载。
+      CALIBRATION_MODE: ${CALIBRATION_MODE:-false}
       TIME_ZONE: ${TIME_ZONE:-UTC}
       STATE_PATH: ${STATE_PATH:-/var/lib/keepalive/state.json}
       STATE_SAVE_INTERVAL: ${STATE_SAVE_INTERVAL:-30s}
       CHECK_INTERVAL: ${CHECK_INTERVAL:-5s}
       LOG_INTERVAL: ${LOG_INTERVAL:-30s}
-      MAX_LOAD_PERCENT: ${MAX_LOAD_PERCENT:-50}
+      MAX_LOAD_PERCENT: ${MAX_LOAD_PERCENT:-15}
+      # 0 自动计算立即退让阈值；非 0 必须 > TARGET_CPU_PERCENT 且 <= 100。
+      YIELD_CPU_PERCENT: ${YIELD_CPU_PERCENT:-0}
       DUTY_CYCLE: ${DUTY_CYCLE:-100ms}
       MAX_WORKERS: ${MAX_WORKERS:-0}
       CPU_STAT_PATH: /host/proc/stat
